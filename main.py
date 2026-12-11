@@ -1,69 +1,66 @@
-#!/usr/bin/env python3
-"""Write the honest restart-popup one-liner to the judge's entry file.
+"""Restart Required to Update: the honest one-line popup.
 
-The program is intentionally self-contained: it resolves the output
-directory from the MAKEFUN_OUTPUT_DIR environment variable (falling back
-to /output, where the make.fun judge looks), writes the entry line as
-UTF-8 followed by a single newline, and then reads the file back to
-verify the bytes on disk match what was intended.
+Writes a single line to /output/entry.txt (or $MAKEFUN_OUTPUT_DIR).
+Gate: UTF-8 text, 1-199 chars, single line, not only whitespace.
 """
 
 import os
-from pathlib import Path
+import sys
 
-ENTRY_LINE = "Restart required to install updates. Tab 40, the one with your boarding pass, waves goodbye first."
-ENTRY_FILENAME = "entry.txt"
-DEFAULT_OUTPUT_DIR = "/output"
+LINE = (
+    "Restart required to install updates. "
+    "Tab 40, the one with your boarding pass, waves goodbye first."
+)
 
-
-def output_directory() -> Path:
-    """Return the directory the entry file belongs in.
-
-    MAKEFUN_OUTPUT_DIR wins when set and non-empty so local self-tests can
-    point the program at a clean temporary directory; otherwise the
-    judge's default /output directory is used.
-    """
-    configured = os.environ.get("MAKEFUN_OUTPUT_DIR", "").strip()
-    return Path(configured) if configured else Path(DEFAULT_OUTPUT_DIR)
+MAX_CHARS = 199
 
 
-MAX_ENTRY_BYTES = 199
+def check_line(text):
+    """Return a list of gate violations for the line, empty when it passes."""
+    problems = []
+    if not text.strip():
+        problems.append("line is only whitespace")
+    if len(text) != len(text.strip()):
+        problems.append("line has leading or trailing whitespace")
+    if "\n" in text or "\r" in text:
+        problems.append("line is not a single line")
+    if not 1 <= len(text) <= MAX_CHARS:
+        problems.append("line is %d chars, gate allows 1-%d" % (len(text), MAX_CHARS))
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        problems.append("line is not valid UTF-8: %s" % exc)
+    return problems
 
 
-def entry_payload() -> bytes:
-    """Encode the entry line plus its trailing newline as UTF-8 bytes.
-
-    A byte-length guard keeps the payload inside the competition limit:
-    if the line is ever edited past the cap, the program fails loudly
-    here instead of silently shipping an over-limit entry.
-    """
-    payload = (ENTRY_LINE + "\n").encode("utf-8")
-    assert len(payload) <= MAX_ENTRY_BYTES, (
-        f"entry payload is {len(payload)} bytes, over the {MAX_ENTRY_BYTES}-byte limit"
-    )
-    return payload
+def verify_written(path, expected_text):
+    """Read entry.txt back and confirm its bytes match the intended line."""
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    expected = (expected_text + "\n").encode("utf-8")
+    if raw != expected:
+        print("verification failed: %s bytes differ from intended line" % path,
+              file=sys.stderr)
+        return False
+    return True
 
 
-def write_entry(directory: Path) -> Path:
-    """Write entry.txt into directory, creating it first if needed."""
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / ENTRY_FILENAME
-    target.write_bytes(entry_payload())
-    return target
-
-
-def verify_entry(path: Path) -> None:
-    """Assert the file on disk round-trips to the exact entry line."""
-    raw = path.read_bytes()
-    assert raw == entry_payload(), "entry.txt bytes do not match the intended payload"
-    decoded = raw.decode("utf-8")
-    assert decoded == ENTRY_LINE + "\n", "entry.txt text does not match the intended line"
-
-
-def main() -> None:
-    written = write_entry(output_directory())
-    verify_entry(written)
+def main():
+    problems = check_line(LINE)
+    if problems:
+        for problem in problems:
+            print("gate violation: %s" % problem, file=sys.stderr)
+        return 1
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, "entry.txt")
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(LINE + "\n")
+    if not verify_written(path, LINE):
+        return 1
+    print("wrote %s (%d chars)" % (path, len(LINE)))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
